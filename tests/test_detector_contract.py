@@ -10,7 +10,7 @@ from app.detection.detector import YoloDetector
 
 @dataclass
 class _FakeModel:
-    def predict(self, image, conf=0.25):
+    def predict(self, image, conf=0.25, classes=None):
         from types import SimpleNamespace
 
         class _ArrayLike:

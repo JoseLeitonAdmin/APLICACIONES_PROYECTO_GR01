@@ -86,7 +86,11 @@ class LlmClient:
                     "content": json.dumps(request.summary, ensure_ascii=False, indent=2),
                 },
             ],
+            "temperature": 0.2,
+            "max_tokens": 1024,
         }
+        print(f"DEBUG GROQ: Tamaño del payload: {len(json.dumps(payload))} caracteres", flush=True)
+        print(f"DEBUG GROQ PAYLOAD PREVIEW:\n{json.dumps(payload)[:500]}...", flush=True)
         headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
@@ -101,11 +105,7 @@ class LlmClient:
             )
             # Log the response body on error to aid debugging
             if not response.ok:
-                logger.error(
-                    "Groq API error %s: %s",
-                    response.status_code,
-                    response.text[:500],
-                )
+                print(f"DEBUG GROQ ERROR {response.status_code}: {response.text}", flush=True)
             response.raise_for_status()
             raw = response.json()
         except requests.RequestException as exc:

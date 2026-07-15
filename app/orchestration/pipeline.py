@@ -49,10 +49,21 @@ class MonitoringPipeline:
             RulesContext(inventory=inventory_summary, zone_validation=zone_result)
         )
         alert_batch = AlertManager().build_alerts(rules_evaluation)
+        compact_zones = {
+            "profile_id": zone_result.profile_id,
+            "detections": [
+                {
+                    "class_name": d.detection.class_name,
+                    "zone_name": d.zone_name,
+                    "is_in_allowed_zone": d.is_in_allowed_zone,
+                }
+                for d in zone_result.detections
+            ]
+        }
         llm_summary = {
-            "detections": detection_payload.get("objects", []),
+            "detections": [{"class_name": obj.class_name} for obj in detection_frame.objects],
             "inventory": asdict(inventory_summary),
-            "zones": asdict(zone_result),
+            "zones": compact_zones,
             "alerts": [asdict(alert) for alert in alert_batch.alerts],
             "events": [asdict(event) for event in rules_evaluation.events],
         }

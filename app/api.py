@@ -25,6 +25,7 @@ from app.config.loader import load_inventory_config, load_settings_config, load_
 from app.core.exceptions import ConfigurationError, VideoAnalysisError
 from app.core.models import FramePayload
 from app.infrastructure.camera_manager import CameraManager
+from app.infrastructure.database import AuditRepository
 from app.llm.client import AUDIT_ALERTADOR_PROMPT, LlmClient
 from app.llm.models import LlmRequest
 from app.orchestration.pipeline import MonitoringPipeline
@@ -53,10 +54,72 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    # ── Startup ─────────────────────────────────────────────────────────────
+    @app.on_event("startup")
+    def startup_event():
+        AuditRepository().init_db()
+
     # ── Health ──────────────────────────────────────────────────────────────
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    # ── Audits DB ─────────────────────────────────────────────────────────────
+    @app.get("/api/audits")
+    def get_audits() -> list[dict]:
+        """Return metadata for all audit records."""
+        return AuditRepository().get_all_metadata()
+
+    @app.get("/api/audits/{audit_id}")
+    def get_audit(audit_id: str) -> dict:
+        """Return a single audit record with its full payload."""
+        audit = AuditRepository().get_audit(audit_id)
+        if audit is None:
+            raise HTTPException(status_code=404, detail="Audit record not found")
+        return audit
+
+    @app.post("/api/audits")
+    def save_audit(payload: dict = Body(...)) -> dict:
+        """Create or replace an audit record."""
+        audit_id = payload.get("id")
+        kind = payload.get("kind")
+        file_name = payload.get("file_name")
+        created_at = payload.get("created_at")
+        alert_count = payload.get("alert_count", 0)
+        event_count = payload.get("event_count", 0)
+        audit_payload = payload.get("payload")
+
+        if not audit_id or not kind or not file_name or not created_at or audit_payload is None:
+            raise HTTPException(status_code=400, detail="Missing required fields in payload")
+
+        try:
+            AuditRepository().save_audit(
+                audit_id=audit_id,
+                kind=kind,
+                file_name=file_name,
+                created_at=created_at,
+                alert_count=alert_count,
+                event_count=event_count,
+                payload=audit_payload,
+            )
+            return {"status": "success", "id": audit_id}
+        except Exception as exc:
+            logger.exception("Failed to save audit to database")
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @app.delete("/api/audits/{audit_id}")
+    def delete_audit(audit_id: str) -> dict:
+        """Delete an audit record."""
+        deleted = AuditRepository().delete_audit(audit_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Audit record not found")
+        return {"status": "deleted"}
+
+    @app.delete("/api/audits")
+    def clear_audits() -> dict:
+        """Clear all audit records."""
+        AuditRepository().clear_all()
+        return {"status": "cleared"}
 
     @app.get("/api/zones")
     def get_zones() -> dict:
@@ -220,7 +283,11 @@ def create_app() -> FastAPI:
 
     # ── Analyze uploaded video ──────────────────────────────────────────────
     @app.post("/analyze-video")
-    async def analyze_video(file: UploadFile = File(...), zone_profile: str | None = Query(default=None)) -> dict:
+    async def analyze_video(
+        file: UploadFile = File(...),
+        zone_profile: str | None = Query(default=None),
+        sample_every_seconds: float = Query(default=1.0),
+    ) -> dict:
         if file.content_type is not None and not (
             file.content_type.startswith("video/") or file.content_type == "application/octet-stream"
         ):
@@ -236,7 +303,7 @@ def create_app() -> FastAPI:
 
             analyzer = VideoAnalyzer(
                 pipeline=build_pipeline(zone_profile),
-                config=VideoSamplingConfig(sample_every_seconds=0.0, max_samples=999999),
+                config=VideoSamplingConfig(sample_every_seconds=sample_every_seconds, max_samples=999999),
             )
             return analyzer.analyze(temp_path, file.filename or "uploaded-video")
         except VideoAnalysisError as exc:
@@ -250,6 +317,7 @@ def create_app() -> FastAPI:
     async def analyze_video_stream(
         file: UploadFile = File(...),
         zone_profile: str | None = Query(default=None),
+        sample_every_seconds: float = Query(default=1.0),
     ) -> StreamingResponse:
         if file.content_type is not None and not (
             file.content_type.startswith("video/") or file.content_type == "application/octet-stream"
@@ -268,7 +336,7 @@ def create_app() -> FastAPI:
 
                 analyzer = VideoAnalyzer(
                     pipeline=build_pipeline(zone_profile),
-                    config=VideoSamplingConfig(sample_every_seconds=0.0, max_samples=999999),
+                    config=VideoSamplingConfig(sample_every_seconds=sample_every_seconds, max_samples=999999),
                 )
                 
                 # Yield results frame by frame

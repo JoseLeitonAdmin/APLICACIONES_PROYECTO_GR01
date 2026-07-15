@@ -9,6 +9,6 @@ def test_llm_client_uses_json_only_summary() -> None:
     response = LlmClient(LlmConfig(provider="grok", enabled=False)).analyze(
         LlmRequest(summary={"detections": [1], "events": [1], "alerts": [1, 2]})
     )
-    assert "2 alerts" in response.analysis
-    assert "1 detections" in response.analysis
+    assert "2 alertas" in response.analysis
+    assert "1 detecciones" in response.analysis
 

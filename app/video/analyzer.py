@@ -172,6 +172,18 @@ class VideoAnalyzer:
         final_result = sampled_results[-1]
         snapshots = [self._build_snapshot(index, result) for index, result in enumerate(sampled_results)]
         keyframes = self._select_keyframes(snapshots)
+
+        # Downsample keyframes to prevent token rate-limit overload
+        max_llm_keyframes = 10
+        if len(keyframes) > max_llm_keyframes:
+            step = (len(keyframes) - 1) / (max_llm_keyframes - 1)
+            downsampled = []
+            for i in range(max_llm_keyframes):
+                idx = min(int(round(i * step)), len(keyframes) - 1)
+                if keyframes[idx] not in downsampled:
+                    downsampled.append(keyframes[idx])
+            keyframes = sorted(downsampled, key=lambda x: x["sample_index"])
+
         event_counts = Counter(
             event["event_type"]
             for snapshot in snapshots
@@ -201,9 +213,19 @@ class VideoAnalyzer:
             "event_counts": dict(event_counts),
             "alert_counts": dict(alert_counts),
             "final_inventory": final_result["inventory"],
-            "final_zones": final_result["zones"],
-            "final_events": final_result["rules"]["events"],
-            "final_alerts": final_result["alerts"]["alerts"],
+            "final_zones": {
+                "profile_id": final_result["zones"].get("profile_id"),
+                "detections": [
+                    {
+                        "class_name": d["detection"]["class_name"],
+                        "zone_name": d["zone_name"],
+                        "is_in_allowed_zone": d["is_in_allowed_zone"]
+                    }
+                    for d in final_result["zones"].get("detections", [])
+                ] if final_result["zones"].get("detections") else []
+            },
+            "final_events": self._compact_events(final_result["rules"]["events"]),
+            "final_alerts": self._compact_alerts(final_result["alerts"]["alerts"]),
         }
 
     def _build_snapshot(self, sample_index: int, result: dict[str, Any]) -> dict[str, Any]:
@@ -256,8 +278,6 @@ class VideoAnalyzer:
                 "severity": event.get("severity"),
                 "zone_id": event.get("zone_id"),
                 "class_name": event.get("class_name"),
-                "message": event.get("message"),
-                "details": event.get("details", {}),
             }
             for event in events
         ]
@@ -272,7 +292,6 @@ class VideoAnalyzer:
                 "severity": alert.get("severity"),
                 "zone_id": alert.get("zone_id"),
                 "class_name": alert.get("class_name"),
-                "message": alert.get("message"),
             }
             for alert in alerts
         ]

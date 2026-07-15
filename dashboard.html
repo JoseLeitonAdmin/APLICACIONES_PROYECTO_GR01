@@ -974,6 +974,16 @@
         <h3>Analizar Video</h3>
         <p>Sube un video de la estantería (.mp4 / .mov)</p>
         <p id="vidName" style="margin-top:8px;font-size:.8rem;color:var(--accent);"></p>
+        <div style="margin-top: 12px; display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; position: relative; z-index: 10;">
+          <label for="sampleInterval" style="font-size: 0.8rem; color: var(--muted); font-weight: 500;">Intervalo de muestreo:</label>
+          <select id="sampleInterval" style="background: var(--surface2); border: 1px solid var(--border); color: var(--text); border-radius: 6px; padding: 6px 10px; font-size: 0.8rem; width: 85%; text-align: center; outline: none; cursor: pointer; transition: var(--transition); position: relative; z-index: 11;">
+            <option value="0.5">Cada 0.5 segundos</option>
+            <option value="1.0" selected>Cada 1.0 segundo (Recomendado)</option>
+            <option value="2.0">Cada 2.0 segundos</option>
+            <option value="5.0">Cada 5.0 segundos</option>
+            <option value="0.0">Todos los frames (Lento, JSON grande)</option>
+          </select>
+        </div>
       </div>
     </div>
 
@@ -1004,10 +1014,13 @@
     <!-- Progress -->
     <div class="progress-wrap" id="progressWrap">
       <div class="spinner"></div>
-      <div>
+      <div style="flex-grow: 1;">
         <div class="progress-text" id="progressText">Procesando…</div>
         <div class="timestamp" id="progressSub">Ejecutando YOLO + pipeline completo</div>
       </div>
+      <button class="btn btn-ghost" id="btnCancelAnalysis" onclick="cancelAnalysis()" style="border: 1px solid var(--critical); color: var(--critical); padding: 6px 12px; font-size: 0.8rem; border-radius: 6px; cursor: pointer; font-weight: 600; margin-left: 12px; transition: var(--transition); background: transparent;">
+        Cancelar
+      </button>
     </div>
 
     <!-- KPIs -->
@@ -1195,6 +1208,15 @@
       image: null,
     };
     const AUDIT_STORAGE_KEY = 'retail_monitor_audits_v1';
+    let activeAbortController = null;
+
+    function cancelAnalysis() {
+      if (activeAbortController) {
+        activeAbortController.abort();
+        activeAbortController = null;
+        toast('Análisis cancelado por el usuario', 'warning');
+      }
+    }
 
     function toast(msg, type = '') {
       const t = $('toast');
@@ -1217,23 +1239,20 @@
       if (view === 'audit') renderAuditTable();
     }
 
-    function loadAudits() {
+    async function loadAudits() {
       try {
-        return JSON.parse(localStorage.getItem(AUDIT_STORAGE_KEY) || '[]');
-      } catch {
+        const resp = await fetch(`${API()}/api/audits`);
+        if (!resp.ok) throw new Error(resp.statusText);
+        return await resp.json();
+      } catch (err) {
+        console.error('Error al cargar auditorías:', err);
         return [];
       }
     }
 
-    function saveAudits(records) {
-      localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(records.slice(0, 100)));
-      renderAuditTable();
-    }
-
-    function addAuditRecord(kind, fileName, data, isVideo) {
+    async function addAuditRecord(kind, fileName, data, isVideo) {
       const payload = buildAuditPayload(kind, fileName, data, isVideo);
-      const records = loadAudits();
-      records.unshift({
+      const record = {
         id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
         kind,
         file_name: fileName,
@@ -1241,8 +1260,23 @@
         alert_count: payload.alerts?.length || payload.final_alerts?.length || 0,
         event_count: payload.events?.length || payload.final_events?.length || 0,
         payload,
-      });
-      saveAudits(records);
+      };
+      
+      try {
+        const resp = await fetch(`${API()}/api/audits`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(record),
+        });
+        if (!resp.ok) {
+          const err = await resp.json().catch(() => ({ detail: resp.statusText }));
+          throw new Error(err.detail || resp.statusText);
+        }
+        await renderAuditTable();
+      } catch (err) {
+        console.error('Error al guardar auditoría:', err);
+        toast('No se pudo guardar la auditoría en el servidor', 'error');
+      }
     }
 
     function buildAuditPayload(kind, fileName, data, isVideo) {
@@ -1266,11 +1300,11 @@
       return base;
     }
 
-    function renderAuditTable() {
-      const records = loadAudits();
+    async function renderAuditTable() {
+      const records = await loadAudits();
       $('auditCount').textContent = `${records.length} registro${records.length === 1 ? '' : 's'}`;
       if (!records.length) {
-        $('auditTable').innerHTML = `<div class="empty-state"><p>No hay auditorias guardadas en esta sesion.</p></div>`;
+        $('auditTable').innerHTML = `<div class="empty-state"><p>No hay auditorias guardadas.</p></div>`;
         return;
       }
       const rows = records.map(record => `
@@ -1297,25 +1331,43 @@
         </table>`;
     }
 
-    function findAudit(id) {
-      return loadAudits().find(record => record.id === id);
-    }
-
-    function showAuditJson(id) {
-      const record = findAudit(id);
-      if (!record) return;
-      $('auditModalTitle').textContent = `JSON - ${record.file_name}`;
-      $('auditModalContent').innerHTML = `<pre class="raw-json audit-json-preview">${escHtml(JSON.stringify(record.payload, null, 2))}</pre>`;
+    async function showAuditJson(id) {
+      $('auditModalTitle').textContent = 'Cargando JSON...';
+      $('auditModalContent').innerHTML = `<div class="empty-state"><div class="spinner"></div><p>Cargando datos desde el servidor...</p></div>`;
       $('auditModal').classList.add('open');
+      
+      try {
+        const resp = await fetch(`${API()}/api/audits/${id}`);
+        if (!resp.ok) throw new Error(resp.statusText);
+        const record = await resp.json();
+        $('auditModalTitle').textContent = `JSON - ${record.file_name}`;
+        $('auditModalContent').innerHTML = `<pre class="raw-json audit-json-preview">${escHtml(JSON.stringify(record.payload, null, 2))}</pre>`;
+      } catch (err) {
+        $('auditModalContent').innerHTML = `<p class="llm-placeholder">Error al cargar JSON: ${escHtml(err.message)}</p>`;
+      }
     }
 
     async function diagnoseAudit(id) {
-      const record = findAudit(id);
-      if (!record) return;
-      $('auditModalTitle').textContent = `Diagnostico Groq - ${record.file_name}`;
-      $('auditModalContent').innerHTML = `<div class="empty-state"><div class="spinner"></div><p>Generando diagnostico con Groq...</p></div>`;
+      $('auditModalTitle').textContent = 'Groq Diagnóstico';
+      $('auditModalContent').innerHTML = `<div class="empty-state"><div class="spinner"></div><p>Cargando datos de auditoría...</p></div>`;
       $('auditModal').classList.add('open');
+      
       try {
+        const respAudit = await fetch(`${API()}/api/audits/${id}`);
+        if (!respAudit.ok) throw new Error('No se pudo obtener el registro del servidor');
+        const record = await respAudit.json();
+        
+        // Verificar si ya existe un diagnóstico válido previamente guardado
+        const savedAnalysis = record.payload?.llm?.analysis;
+        if (savedAnalysis && !savedAnalysis.includes("No se pudo obtener") && !savedAnalysis.includes("disabled") && !savedAnalysis.includes("missing-api-key")) {
+          $('auditModalTitle').textContent = `Diagnóstico Groq (Guardado) - ${record.file_name}`;
+          $('auditModalContent').innerHTML = `<div class="llm-text">${escHtml(savedAnalysis)}</div>`;
+          return;
+        }
+
+        $('auditModalTitle').textContent = `Diagnóstico Groq - ${record.file_name}`;
+        $('auditModalContent').innerHTML = `<div class="empty-state"><div class="spinner"></div><p>Generando diagnóstico con Groq...</p></div>`;
+        
         const resp = await fetch(`${API()}/api/audit/diagnose`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1326,19 +1378,48 @@
           throw new Error(err.detail || resp.statusText);
         }
         const data = await resp.json();
-        $('auditModalContent').innerHTML = `<div class="llm-text">${escHtml(data.analysis || 'Sin diagnostico')}</div>`;
+        
+        // Guardar el nuevo diagnóstico en el registro para evitar volver a llamarlo
+        record.payload = record.payload || {};
+        record.payload.llm = record.payload.llm || {};
+        record.payload.llm.analysis = data.analysis;
+        
+        await fetch(`${API()}/api/audits`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(record),
+        });
+
+        $('auditModalContent').innerHTML = `<div class="llm-text">${escHtml(data.analysis || 'Sin diagnóstico')}</div>`;
       } catch (err) {
         $('auditModalContent').innerHTML = `<p class="llm-placeholder">${escHtml(err.message)}</p>`;
       }
     }
 
-    function deleteAudit(id) {
-      saveAudits(loadAudits().filter(record => record.id !== id));
+    async function deleteAudit(id) {
+      if (!confirm('Eliminar esta auditoría?')) return;
+      try {
+        const resp = await fetch(`${API()}/api/audits/${id}`, { method: 'DELETE' });
+        if (!resp.ok) throw new Error(resp.statusText);
+        toast('Auditoría eliminada ✓');
+        await renderAuditTable();
+      } catch (err) {
+        console.error(err);
+        toast('No se pudo eliminar la auditoría', 'error');
+      }
     }
 
-    function clearAuditHistory() {
+    async function clearAuditHistory() {
       if (!confirm('Eliminar todo el historial de auditorias de esta sesion?')) return;
-      saveAudits([]);
+      try {
+        const resp = await fetch(`${API()}/api/audits`, { method: 'DELETE' });
+        if (!resp.ok) throw new Error(resp.statusText);
+        toast('Historial de auditorías limpiado ✓');
+        await renderAuditTable();
+      } catch (err) {
+        console.error(err);
+        toast('No se pudo limpiar el historial', 'error');
+      }
     }
 
     function closeAuditModal(event) {
@@ -1658,19 +1739,26 @@
     /* ── run analysis ─────────────────────────── */
     async function runAnalysis(type) {
       let endpoint, formData, msg;
+      let vidFile, imgFile;
+      let queryParams = [];
+      if (zoneEditor.profileId) {
+        queryParams.push(`zone_profile=${encodeURIComponent(zoneEditor.profileId)}`);
+      }
       
       if (type === 'video') {
-        const vidFile = $('vidInput').files[0];
+        vidFile = $('vidInput').files[0];
         if (!vidFile) {
           toast('Selecciona un video primero', 'error');
           return;
         }
         endpoint = '/analyze-video-stream';
+        const sampleVal = $('sampleInterval').value;
+        queryParams.push(`sample_every_seconds=${sampleVal}`);
         formData = new FormData();
         formData.append('file', vidFile);
         msg = `Procesando video "${vidFile.name}"…`;
       } else {
-        const imgFile = $('imgInput').files[0];
+        imgFile = $('imgInput').files[0];
         if (!imgFile) {
           toast('Selecciona una imagen primero', 'error');
           return;
@@ -1688,8 +1776,16 @@
 
       setProgress(true, msg);
 
+      activeAbortController = new AbortController();
+      const signal = activeAbortController.signal;
+      const queryString = queryParams.length > 0 ? `?${queryParams.join('&')}` : '';
+
       try {
-        const resp = await fetch(`${API()}${endpoint}${profileQuery()}`, { method: 'POST', body: formData });
+        const resp = await fetch(`${API()}${endpoint}${queryString}`, { 
+          method: 'POST', 
+          body: formData,
+          signal
+        });
         if (!resp.ok) {
           const err = await resp.json().catch(() => ({ detail: resp.statusText }));
           throw new Error(err.detail || resp.statusText);
@@ -1741,11 +1837,14 @@
                     // Update UI with final summary
                     $('progressText').textContent = 'Generando diagnóstico LLM... ¡Completado!';
                     renderResults(event.data, true);
-                    addAuditRecord('video', vidFile.name, event.data, true);
+                    await addAuditRecord('video', vidFile.name, event.data, true);
                     toast('Análisis completado ✓');
                   }
                 } catch (err) {
                   console.error('Error parsing SSE event:', err, chunk);
+                  if (err.name === 'AbortError' || (err.message && err.message.includes('aborted'))) {
+                    throw err;
+                  }
                   if (err.message) throw err;
                 }
               }
@@ -1754,12 +1853,17 @@
         } else {
           const data = await resp.json();
           renderResults(data, false);
-          addAuditRecord('image', imgFile.name, data, false);
+          await addAuditRecord('image', imgFile.name, data, false);
           toast('Análisis completado ✓');
         }
       } catch (e) {
-        toast(`Error: ${e.message}`, 'error');
+        if (e.name === 'AbortError' || e.message === 'The user aborted a request.') {
+          console.log('Analysis request aborted by user.');
+        } else {
+          toast(`Error: ${e.message}`, 'error');
+        }
       } finally {
+        activeAbortController = null;
         btn1.disabled = false;
         btn2.disabled = false;
         setProgress(false);
