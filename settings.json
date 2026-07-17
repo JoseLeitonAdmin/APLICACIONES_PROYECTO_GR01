@@ -8,10 +8,10 @@
     "confidence_threshold": 0.30
   },
   "llm": {
-    "provider": "groq",
-    "model": "llama-3.3-70b-versatile",
-    "api_key_env": "GROQ_API_KEY",
-    "base_url": "https://api.groq.com/openai/v1/chat/completions",
+    "provider": "gemini",
+    "model": "gemini-2.5-flash",
+    "api_key_env": "GEMINI_API_KEY",
+    "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
     "enabled": true
   }
 }

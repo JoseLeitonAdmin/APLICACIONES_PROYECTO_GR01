@@ -1101,11 +1101,11 @@
     <!-- LLM Analysis -->
     <div class="llm-panel">
       <div class="panel-title">
-        🤖 Diagnóstico Inteligente (Groq AI)
+        🤖 Diagnóstico Inteligente (Gemini AI)
       </div>
       <div id="llmContent">
         <p class="llm-placeholder">El análisis de inteligencia artificial aparecerá aquí una vez ejecutes el pipeline.
-          Activa Groq en <code>settings.json</code> para obtener diagnóstico real.</p>
+          Activa Gemini en <code>settings.json</code> para obtener diagnóstico real.</p>
       </div>
     </div>
 
@@ -1291,6 +1291,7 @@
         zones: result.zones || null,
         events: result.rules?.events || [],
         alerts: result.alerts?.alerts || [],
+        llm: data.llm || result.llm || null,
       };
       if (isVideo) {
         base.video_summary = data.video_summary || null;
@@ -1316,7 +1317,7 @@
           <td>${record.event_count}</td>
           <td>
             <div class="audit-actions">
-              <button class="btn btn-primary" style="padding:5px 9px;font-size:.74rem;" onclick="diagnoseAudit('${record.id}')">Diagnostico Groq</button>
+              <button class="btn btn-primary" style="padding:5px 9px;font-size:.74rem;" onclick="diagnoseAudit('${record.id}')">Diagnóstico Gemini</button>
               <button class="btn btn-ghost" style="padding:5px 9px;font-size:.74rem;" onclick="showAuditJson('${record.id}')">Ver JSON</button>
               <button class="btn btn-ghost" style="padding:5px 9px;font-size:.74rem;" onclick="deleteAudit('${record.id}')">Eliminar</button>
             </div>
@@ -1348,7 +1349,7 @@
     }
 
     async function diagnoseAudit(id) {
-      $('auditModalTitle').textContent = 'Groq Diagnóstico';
+      $('auditModalTitle').textContent = 'Diagnóstico Gemini';
       $('auditModalContent').innerHTML = `<div class="empty-state"><div class="spinner"></div><p>Cargando datos de auditoría...</p></div>`;
       $('auditModal').classList.add('open');
       
@@ -1360,13 +1361,13 @@
         // Verificar si ya existe un diagnóstico válido previamente guardado
         const savedAnalysis = record.payload?.llm?.analysis;
         if (savedAnalysis && !savedAnalysis.includes("No se pudo obtener") && !savedAnalysis.includes("disabled") && !savedAnalysis.includes("missing-api-key")) {
-          $('auditModalTitle').textContent = `Diagnóstico Groq (Guardado) - ${record.file_name}`;
-          $('auditModalContent').innerHTML = `<div class="llm-text">${escHtml(savedAnalysis)}</div>`;
+          $('auditModalTitle').textContent = `Diagnóstico Gemini (Guardado) - ${record.file_name}`;
+          $('auditModalContent').innerHTML = `<div class="llm-text">${renderLlmText(savedAnalysis)}</div>`;
           return;
         }
 
-        $('auditModalTitle').textContent = `Diagnóstico Groq - ${record.file_name}`;
-        $('auditModalContent').innerHTML = `<div class="empty-state"><div class="spinner"></div><p>Generando diagnóstico con Groq...</p></div>`;
+        $('auditModalTitle').textContent = `Diagnóstico Gemini - ${record.file_name}`;
+        $('auditModalContent').innerHTML = `<div class="empty-state"><div class="spinner"></div><p>Generando diagnóstico con Gemini...</p></div>`;
         
         const resp = await fetch(`${API()}/api/audit/diagnose`, {
           method: 'POST',
@@ -1390,7 +1391,7 @@
           body: JSON.stringify(record),
         });
 
-        $('auditModalContent').innerHTML = `<div class="llm-text">${escHtml(data.analysis || 'Sin diagnóstico')}</div>`;
+        $('auditModalContent').innerHTML = `<div class="llm-text">${renderLlmText(data.analysis || 'Sin diagnóstico')}</div>`;
       } catch (err) {
         $('auditModalContent').innerHTML = `<p class="llm-placeholder">${escHtml(err.message)}</p>`;
       }
@@ -1933,7 +1934,7 @@
       /* LLM */
       const llmEl = $('llmContent');
       if (llmAnalysis && !llmAnalysis.startsWith('LLM diagnosis skipped')) {
-        llmEl.innerHTML = `<div class="llm-text">${escHtml(llmAnalysis)}</div>`;
+        llmEl.innerHTML = `<div class="llm-text">${renderLlmText(llmAnalysis)}</div>`;
       } else if (llmAnalysis) {
         llmEl.innerHTML = `<p class="llm-placeholder">${escHtml(llmAnalysis)}</p>`;
       } else {
@@ -2085,6 +2086,25 @@
       return String(str)
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;').replace(/\n/g, '<br>');
+    }
+
+    function renderLlmText(text) {
+      if (!text) return '';
+      // Escape HTML
+      let html = String(text)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+      // Markdown parsing
+      html = html.replace(/^###[ \t]+(.*$)/gim, '<h3>$1</h3>');
+      html = html.replace(/^##[ \t]+(.*$)/gim, '<h2>$1</h2>');
+      html = html.replace(/^#[ \t]+(.*$)/gim, '<h1>$1</h1>');
+      html = html.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+      html = html.replace(/^\s*-\s+(.*$)/gim, '<li>$1</li>');
+      html = html.replace(/\n/g, '<br>');
+      return html;
     }
   </script>
 </body>

@@ -6,3 +6,4 @@ resultado_yolo.jpg
 prueba.jpg
 *.jpeg
 *.pt
+.env
