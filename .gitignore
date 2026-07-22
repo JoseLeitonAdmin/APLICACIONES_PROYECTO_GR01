@@ -7,3 +7,4 @@ prueba.jpg
 *.jpeg
 *.pt
 .env
+secure_keys/.env
